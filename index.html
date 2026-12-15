@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meteor Recall</title>
+<meta name="claude:search" content="A typing study game where definitions fall as meteors and you type the matching term before they hit the ground. Paste or upload your own term sets, pick a speed, and chase a high score. A dark space-themed flashcard and vocabulary practice game.">
+<style>
+  :root { --bg:#0b1020; --panel:#151c35; --line:#2b3560; --text:#eef1ff; --dim:#9aa4cc; --accent:#ffb454; --good:#5ee6a8; --bad:#ff6b7a; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; overflow:hidden; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, input, select, textarea { font:inherit; color:inherit; }
+  button { cursor:pointer; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:9px 16px; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#1b1204; font-weight:700; }
+  button:disabled { opacity:.45; cursor:default; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  input[type=text], select, textarea { background:#0e1429; border:1px solid var(--line); border-radius:10px; padding:10px 12px; width:100%; }
+  textarea { min-height:190px; resize:vertical; font:14px/1.6 ui-monospace, Menlo, monospace; }
+  label { display:block; color:var(--dim); font-size:13px; margin:14px 0 6px; }
+  #sky { position:fixed; inset:0; width:100%; height:100%; }
+  #app { position:relative; height:100%; display:flex; flex-direction:column; }
+  header { display:flex; gap:18px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:rgba(11,16,32,.85); font-variant-numeric:tabular-nums; flex-wrap:wrap; }
+  header b { color:var(--accent); }
+  header .spacer { flex:1; }
+  header button { padding:5px 12px; font-size:14px; }
+  #field { flex:1; position:relative; overflow:hidden; }
+  #ground { position:absolute; left:0; right:0; bottom:0; height:6px; background:linear-gradient(90deg,#ff6b7a,#ffb454,#ff6b7a); opacity:.75; }
+  .meteor { position:absolute; top:0; left:0; width:min(300px, 68vw); display:flex; flex-direction:column; align-items:center; will-change:transform; }
+  .meteor svg { width:46px; height:66px; flex:none; }
+  .meteor p { width:100%; background:rgba(21,28,53,.96); border:1px solid #4a5590; border-radius:12px; padding:8px 12px; text-align:center; font-size:15px; overflow-wrap:anywhere; }
+  .meteor.danger p { border-color:var(--bad); box-shadow:0 0 18px rgba(255,107,122,.45); }
+  .pop { position:absolute; transform:translate(-50%,-50%); color:var(--good); font-weight:800; font-size:20px; white-space:nowrap; animation:pop .9s ease-out forwards; pointer-events:none; }
+  @keyframes pop { to { transform:translate(-50%,-160%); opacity:0; } }
+  form#answerForm { display:flex; gap:10px; padding:12px 16px; border-top:1px solid var(--line); background:rgba(11,16,32,.92); }
+  #answer { font-size:19px; }
+  #answer.wrong { animation:shake .3s; border-color:var(--bad); }
+  @keyframes shake { 25% { transform:translateX(-7px); } 75% { transform:translateX(7px); } }
+  .overlay { position:fixed; inset:0; display:flex; overflow:auto; padding:20px; background:rgba(5,8,18,.72); z-index:5; }
+  .card { margin:auto; width:100%; max-width:560px; background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:26px; }
+  h1 { font-size:30px; letter-spacing:.5px; }
+  h2 { font-size:21px; margin-bottom:6px; }
+  .sub { color:var(--dim); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:18px; align-items:center; }
+  .row > .grow { flex:1; }
+  .status { font-size:13px; margin-top:8px; color:var(--dim); white-space:pre-line; }
+  .status.err { color:var(--bad); }
+  .reveal { background:#0e1429; border-radius:12px; padding:14px; margin:14px 0; overflow-wrap:anywhere; }
+  .reveal strong { display:block; font-size:24px; color:var(--good); }
+  ul.missed { list-style:none; max-height:220px; overflow:auto; margin-top:10px; }
+  ul.missed li { border-top:1px solid var(--line); padding:8px 0; overflow-wrap:anywhere; }
+  ul.missed b { color:var(--good); }
+  [hidden] { display:none !important; }
+  @media (prefers-reduced-motion: reduce) { .pop, #answer.wrong { animation-duration:.01s; } }
+</style>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div id="app">
+  <header>
+    <span>Score <b id="hScore">0</b></span>
+    <span>Level <b id="hLevel">1</b></span>
+    <span>Shields <b id="hLives">3</b></span>
+    <span class="spacer"></span>
+    <button id="soundBtn" type="button">Sound: on</button>
+    <button id="pauseBtn" type="button" disabled>Pause</button>
+  </header>
+  <div id="field"><div id="ground"></div></div>
+  <form id="answerForm" autocomplete="off">
+    <input id="answer" type="text" placeholder="Type the term and press Enter" aria-label="Your answer" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <button class="primary" type="submit">Fire</button>
+  </form>
+</div>
+
+<div class="overlay" id="menu">
+  <div class="card">
+    <h1>☄️ Meteor Recall</h1>
+    <p class="sub">Definitions fall from the sky. Type the matching term before they land. Capital letters don't matter.</p>
+    <label for="setSelect">Term set</label>
+    <select id="setSelect"></select>
+    <p class="status" id="setInfo"></p>
+    <div class="row">
+      <button type="button" id="newBtn">+ New set</button>
+      <button type="button" id="editBtn">Edit set</button>
+    </div>
+    <label for="speed">Speed</label>
+    <select id="speed">
+      <option value="24">Relaxed</option>
+      <option value="16" selected>Normal</option>
+      <option value="10">Fast</option>
+    </select>
+    <div class="row"><button type="button" class="primary grow" id="startBtn">Start game</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="editor" hidden>
+  <div class="card">
+    <h2 id="editorTitle">New set</h2>
+    <label for="setName">Set name</label>
+    <input type="text" id="setName" maxlength="80" placeholder="e.g. Biology chapter 4">
+    <label for="setText">One pair per line: term, then a separator, then definition</label>
+    <textarea id="setText" spellcheck="false" placeholder="mitosis - cell division that makes two identical cells&#10;osmosis - water moving across a membrane"></textarea>
+    <p class="status">Separators that work: Tab, " - ", ":", "=" or ",". A Quizlet or spreadsheet export pastes straight in.</p>
+    <label for="file">Or load a .txt, .csv or .tsv file (you can also drop it on this box)</label>
+    <input type="file" id="file" accept=".txt,.csv,.tsv,text/plain,text/csv">
+    <p class="status" id="parseInfo" role="status"></p>
+    <div class="row">
+      <button type="button" class="primary" id="saveBtn">Save set</button>
+      <button type="button" id="copyBtn">Copy text</button>
+      <button type="button" id="cancelBtn">Cancel</button>
+      <span class="grow"></span>
+      <button type="button" id="deleteBtn">Delete set</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="missed" hidden>
+  <div class="card">
+    <h2>Impact! You lost a shield.</h2>
+    <div class="reveal"><strong id="missTerm"></strong><span id="missDef"></span></div>
+    <form id="retypeForm" autocomplete="off">
+      <label for="retype">Type the term to lock it in</label>
+      <input type="text" id="retype" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <div class="row">
+        <button class="primary" type="submit">Continue</button>
+        <button type="button" id="skipBtn">Skip</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="overlay" id="paused" hidden>
+  <div class="card">
+    <h2>Paused</h2>
+    <div class="row">
+      <button type="button" class="primary" id="resumeBtn">Resume</button>
+      <button type="button" id="quitBtn">Quit to menu</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2>Game over</h2>
+    <p id="finalLine"></p>
+    <ul class="missed" id="missedList"></ul>
+    <div class="row">
+      <button type="button" class="primary" id="againBtn">Play again</button>
+      <button type="button" id="menuBtn">Change set</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// Hard-coded sets live here: [term, definition, other accepted answers].
+const BUILT_IN = [
+  { id:"b-csis220", name:"CSIS-220 vocab (Review Sets 1-4)", cards:[
+    ["effective memory address", "The “calculation” of the location in memory in which we are interested", ["effective address"]],
+    ["high-level language", "Code portability is an advantage of programming in this kind of language"],
+    ["operating system", "Supervising program that manages a computer's resources for the benefit of the programs that run on it", ["os"]],
+    ["static data", "Memory for a set of values whose count is known ahead of time and won't change during execution", ["static data segment"]],
+    ["static data", "Place in memory that holds data known at the time of assembly", ["static data segment"]],
+    ["lookahead", "Circuit design that computes a value when needed rather than propagating it through the circuit", ["carry lookahead", "lookahead adder", "carry lookahead adder"]],
+    ["virtual address space", "Usually starts at address zero; the space the operating system gives to a process"],
+    ["virtual address space", "MIPS provides 4 GB of this, which maps to a program's actual location in memory"],
+    ["propagation delay", "This results in a ripple carry adder, but is avoided with a carry lookahead adder"],
+    ["symbolic memory address", "A mnemonic used to refer to a place in memory", ["symbolic address"]],
+    ["symbolic address", "Replaces absolute memory addresses with mnemonics for memory locations", ["symbolic memory address"]],
+    ["compiler", "Program that translates from a high-level notation to assembly language"],
+    ["assembly language", "Accessibility to hardware resources is an advantage of programming in this", ["assembly"]],
+    ["machine language", "It has a one-to-one correspondence with assembly language", ["machine code"]],
+    ["stack", "Memory used to save and restore values during a subprogram so the caller finds its memory as expected", ["stack segment"]],
+    ["stack segment", "Place in memory to store temporary data, for example during function or subroutine calls", ["stack"]],
+    ["program counter", "Holds the address of the next instruction to be executed", ["pc"]],
+    ["program counter", "Increments by 4 each time except on a branch or jump instruction", ["pc"]],
+    ["instruction set architecture", "Abstract interface with all the information needed to write a machine language program that runs correctly", ["isa", "instruction set architecture (isa)"]],
+    ["instruction set architecture", "The MIPS one is designed for pipelining: 32-bit instructions, few formats, aligned memory operands", ["isa", "instruction set architecture (isa)"]],
+    ["heap", "Memory for reading in an unknown number of data points from a lab instrument, then calculating with them"],
+    ["conjunctive normal form", "One name for a Product of Sums expression", ["cnf"]],
+    ["maxterm expansion", "One name for a Product of Sums expression"],
+    ["disjunctive normal form", "One name for a Sum of Products expression", ["dnf"]],
+    ["minterm expansion", "One name for a Sum of Products expression"],
+    ["lookahead adder", "An example of a combinational logic circuit that is found in the CPU", ["lookahead", "carry lookahead adder"]],
+    ["ASCII", "Stores the letter A as decimal 65 in 8 bits"],
+    ["machine instruction", "Executed directly by the CPU"],
+    ["jump table", "Contains addresses of alternative instruction sequences"],
+    ["multiplexer", "Picks whether the ALU output or the data memory output is written to the data register", ["mux", "multiplexor"]],
+    ["multiplexer", "The 1-bit ALU's operation control line feeds this circuit to choose which result is output", ["mux", "multiplexor"]],
+    ["Unicode", "A 16-bit encoding independent of platform, device, application or language"],
+    ["bitwise operations", "and, or, and xori are examples of these", ["bitwise operation", "bitwise"]],
+    ["ALU", "Used in the MIPS CPU to calculate the value of the program counter", ["arithmetic logic unit"]],
+    ["ripple carry adder", "The problem with this combinational logic circuit is its inherent propagation delay", ["ripple adder"]],
+    ["universal", "A gate that can construct AND, OR and NOT is said to be this kind of gate", ["universal gate"]],
+    ["dynamic data", "The location in memory where the heap is stored", ["dynamic data segment"]],
+    ["operation", "lw and add are examples of MIPS ___s", ["operations"]],
+    ["instruction", "la $a0, prompt and addi $t0, $t0, 5 are examples of MIPS ___s", ["instructions"]],
+    ["CPU", "Contains the datapath and control; adds and tests numbers and signals I/O devices", ["central processing unit", "processor"]],
+    ["latch", "Level triggered and asynchronous; output depends on the input and the previous state"],
+    ["latch", "Circuit that remembers a value or state but can have the problem of ripple through"],
+    ["flip-flop", "Sequential logic circuit that also takes the clock as an input", ["flip flops", "flipflop"]],
+    ["flip-flop", "Remembers a value or state computed only on the leading edge of the clock signal", ["flip flops", "flipflop"]],
+    ["control hazard", "The fetched instruction is not the one needed because the flow of addresses wasn't what the pipeline expected"],
+    ["data hazard", "A planned instruction can't execute in its clock cycle because data it needs isn't available yet"],
+    ["dynamic branch prediction", "Hardware measures a branch's actual behavior and assumes it will repeat, to reduce stalling"],
+    ["datapath", "Includes all elements that process data and addresses in the CPU", ["data path"]],
+    ["datapath", "Part of the processor used to perform computations", ["data path"]],
+    ["pipeline registers", "Pass along information needed in later stages and store control line values for each instruction", ["pipeline register"]],
+    ["registers", "Can be flip-flops; hold intermediate output between two stages of a pipeline", ["register", "pipeline registers", "pipeline register"]],
+    ["sequential logic circuit", "Latches and flip-flops are examples: next state depends on inputs and previous state", ["sequential logic circuits", "sequential circuit", "sequential logic"]],
+    ["combinational logic circuit", "Outputs are determined as soon as inputs are applied", ["combinational logic circuits", "combinational circuit", "combinational logic"]],
+    ["control lines", "Indicate a desired behavior, such as telling the ALU to output the result of ADD", ["control line"]],
+    ["race condition", "A circuit starting in an invalid, unstable state on power up is an example of this"],
+    ["race condition", "A time delay that makes one gate input always arrive before the other mitigates this"],
+    ["forwarding", "Resolves data hazards by getting the missing data from internal buffers early"],
+    ["clock", "In synchronous digital circuits, this signal coordinates the actions among circuits", ["clock signal", "system clock"]],
+    ["logically equivalent", "Sum of Products F and Product of Sums G built from one truth table have this relationship", ["logical equivalence", "equivalent"]],
+    ["inverse", "Applying DeMorgan's Law to negate an expression gives a result with this relationship to the original"],
+    ["truth table", "Proves two circuits give the same output for all inputs without building either one"],
+    ["gray code", "Numerical code in which consecutive integers differ in only one binary digit"],
+    ["clocking methodology", "Approach used to determine when data is valid and stable relative to the clock"],
+    ["text segment", "The part of memory where your program is stored when executed", ["text"]],
+    ["macro expansion", "At assembly time, substituting a macro's code in each place it is named is called this"],
+    ["memory", "Computer component that stores instructions and data"],
+    ["control", "Part of the processor that determines the behavior of other components", ["control unit"]],
+    ["input", "Computer component that writes data to memory"],
+    ["output", "Computer component that reads data from memory"],
+    ["pipelining", "Implementation technique in which multiple instructions are overlapped in execution", ["pipeline"]]
+  ]},
+  { id:"b-science", name:"Sample: basic science", cards:[
+    ["atom","The smallest unit of an element"],
+    ["cell","The basic unit of life"],
+    ["gravity","The force that pulls objects toward each other"],
+    ["photosynthesis","How plants turn light into food"],
+    ["evaporation","A liquid turning into a gas at its surface"],
+    ["nucleus","The control center of a cell"],
+    ["friction","A force that resists sliding motion"],
+    ["orbit","The curved path of one object around another"],
+    ["molecule","Two or more atoms bonded together"],
+    ["ecosystem","Living things and their environment interacting"]
+  ]},
+  { id:"b-spanish", name:"Sample: Spanish words", cards:[
+    ["perro","dog"], ["gato","cat"], ["casa","house"], ["agua","water"], ["libro","book"],
+    ["árbol","tree"], ["ciudad","city"], ["comida","food"], ["amigo","friend"], ["escuela","school"]
+  ]}
+];
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, fallback) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? fallback; } catch { return fallback; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
+};
+let userSets = store.get("mr.sets", []);
+let best = store.get("mr.best", {});
+let soundOn = store.get("mr.sound", true);
+let currentId = store.get("mr.current", BUILT_IN[0].id);
+let editingId = null;
+let game = null;
+
+const allSets = () => [...userSets, ...BUILT_IN];
+const currentSet = () => allSets().find(s => s.id === currentId) || allSets()[0];
+
+// Case, accents, extra spaces, hyphens, curly quotes and a final period are all ignored.
+const norm = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+  .replace(/[’‘]/g, "'").replace(/[-‐-―]/g, " ").replace(/\s+/g, " ").trim().replace(/\.+$/, "").trim();
+
+const answers = c => [c[0], ...(c[2] || [])].map(norm);
+
+/* ---------- term sets ---------- */
+function parseCards(text) {
+  const lines = text.replace(/^﻿/, "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  // Use one separator for the whole set: the first that appears on most lines.
+  const seps = [/\t/, / [-–—] /, /\s*:\s+/, /\s*=\s*/, /\s*,\s*/];
+  const main = seps.find(r => lines.filter(l => r.test(l)).length > lines.length / 2);
+  const cards = [], bad = [];
+  for (const line of lines) {
+    const sep = main && main.test(line) ? main : seps.find(r => r.test(line));
+    // A quoted CSV first field may contain commas.
+    const q = /^("(?:[^"]|"")*")\s*,\s*/.exec(line);
+    const m = q ? Object.assign([q[0].slice(q[1].length)], { index: q[1].length }) : sep && sep.exec(line);
+    const unquote = s => { s = s.trim(); return s.length > 1 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1).replace(/""/g, '"').trim() : s; };
+    const term = m ? unquote(line.slice(0, m.index)) : "";
+    const def = m ? unquote(line.slice(m.index + m[0].length)) : "";
+    if (norm(term) && def) cards.push([term, def]); else bad.push(line);
+  }
+  return { cards, bad };
+}
+
+function renderMenu() {
+  const sel = $("setSelect");
+  sel.replaceChildren(...allSets().map(s => new Option(`${s.name} (${s.cards.length})`, s.id)));
+  currentId = currentSet().id;
+  sel.value = currentId;
+  const b = best[currentId];
+  $("setInfo").textContent = b ? `Best score: ${b}` : "No score yet for this set.";
+  $("editBtn").textContent = currentId.startsWith("b-") ? "Copy and edit" : "Edit set";
+}
+
+function openEditor(set) {
+  const builtIn = set && set.id.startsWith("b-");
+  editingId = set && !builtIn ? set.id : null;
+  $("editorTitle").textContent = editingId ? "Edit set" : "New set";
+  $("setName").value = set ? set.name.replace(/^Sample: /, "") + (builtIn ? " (copy)" : "") : "";
+  $("setText").value = set ? set.cards.map(c => c.slice(0, 2).join("\t")).join("\n") : "";
+  $("deleteBtn").hidden = !editingId;
+  $("deleteBtn").textContent = "Delete set";
+  $("copyBtn").textContent = "Copy text";
+  $("file").value = "";
+  updateParseInfo();
+  show("editor");
+  $("setName").focus();
+}
+
+function updateParseInfo() {
+  const { cards, bad } = parseCards($("setText").value);
+  const info = $("parseInfo");
+  info.textContent = `${cards.length} pair${cards.length === 1 ? "" : "s"} ready.` +
+    (bad.length ? `\n${bad.length} line(s) skipped, for example: ${bad[0].slice(0, 60)}` : "");
+  info.classList.toggle("err", bad.length > 0);
+  $("saveBtn").disabled = cards.length === 0;
+}
+
+async function loadFile(file) {
+  if (!file) return;
+  if (file.size > 1e6) { $("parseInfo").textContent = "That file is over 1 MB. Try a smaller one."; return; }
+  $("setText").value = await file.text();
+  if (!$("setName").value) $("setName").value = file.name.replace(/\.\w+$/, "");
+  updateParseInfo();
+}
+
+function saveSet() {
+  const { cards } = parseCards($("setText").value);
+  if (!cards.length) return;
+  const set = { id: editingId || "u-" + Date.now(), name: $("setName").value.trim() || "My set", cards };
+  const i = userSets.findIndex(s => s.id === set.id);
+  if (i >= 0) userSets[i] = set; else userSets.unshift(set);
+  if (!store.set("mr.sets", userSets)) {
+    $("parseInfo").textContent = "This browser won't save data, so the set lasts only until you close the page.";
+  }
+  currentId = set.id; store.set("mr.current", currentId);
+  renderMenu(); show("menu");
+}
+
+/* ---------- screens and sound ---------- */
+function show(name) {
+  for (const id of ["menu", "editor", "missed", "paused", "over"]) $(id).hidden = id !== name;
+  $("app").inert = !!name;
+}
+
+let audio;
+function beep(freqs, type = "triangle") {
+  if (!soundOn) return;
+  try {
+    audio ||= new AudioContext();
+    freqs.forEach((f, i) => {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * .07;
+      o.type = type; o.frequency.value = f;
+      g.gain.setValueAtTime(.08, t); g.gain.exponentialRampToValueAtTime(.001, t + .15);
+      o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .16);
+    });
+  } catch {}
+}
+
+/* ---------- game ---------- */
+const ROCK = '<svg viewBox="0 0 46 66" aria-hidden="true"><path d="M10 40C8 24 17 12 23 0c2 14 8 14 9 22 3-3 3-7 3-10 6 9 8 18 5 29z" fill="#ff7a3d" opacity=".75"/><path d="M15 38c0-10 5-14 8-22 2 10 9 14 9 23z" fill="#ffd166"/><path d="M8 43l8-9h14l9 9-2 14-10 8H16L7 55z" fill="#8d7f8f"/><circle cx="18" cy="47" r="4" fill="#655869"/><circle cx="30" cy="55" r="3" fill="#655869"/></svg>';
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+function startGame() {
+  clearMeteors();
+  const set = currentSet();
+  game = { set, deck: [], active: [], score: 0, hits: 0, level: 1, lives: 3, since: 0, running: true, missed: new Map(), base: +$("speed").value };
+  hud(); show(null);
+  $("pauseBtn").disabled = false;
+  $("answer").value = ""; $("answer").focus();
+  spawn();
+}
+
+function clearMeteors() {
+  $("field").querySelectorAll(".meteor, .pop").forEach(e => e.remove());
+}
+
+function hud() {
+  $("hScore").textContent = game.score;
+  $("hLevel").textContent = game.level;
+  $("hLives").textContent = game.lives;
+}
+
+const fallTime = card => Math.max(5, (game.base + Math.min(card[1].length, 200) / 18) * Math.pow(.92, game.level - 1));
+const maxOnScreen = () => Math.min(game.set.cards.length, 4, 1 + Math.floor(game.level / 2));
+
+function nextCard() {
+  const onScreen = new Set(game.active.map(m => m.card));
+  if (!game.deck.some(c => !onScreen.has(c))) game.deck.push(...shuffle([...game.set.cards]));
+  const i = game.deck.findIndex(c => !onScreen.has(c));
+  return i < 0 ? null : game.deck.splice(i, 1)[0];
+}
+
+function spawn() {
+  const card = nextCard();
+  if (!card) return;
+  const el = document.createElement("div");
+  el.className = "meteor";
+  el.innerHTML = ROCK;
+  const p = document.createElement("p");
+  p.textContent = card[1];
+  el.append(p);
+  $("field").append(el);
+  // Try a few positions and keep the one farthest from the other meteors.
+  let x = Math.random(), bestGap = -1;
+  for (let i = 0; i < 8; i++) {
+    const t = Math.random();
+    const gap = Math.min(1, ...game.active.map(m => Math.abs(m.x - t)));
+    if (gap > bestGap) { bestGap = gap; x = t; }
+  }
+  const m = { card, el, x, t: 0, dur: fallTime(card) };
+  game.active.push(m);
+  game.since = 0;
+  place(m);
+}
+
+function place(m) {
+  const field = $("field"), h = m.el.offsetHeight;
+  const x = 8 + m.x * Math.max(0, field.clientWidth - m.el.offsetWidth - 16);
+  const y = m.t * Math.max(0, field.clientHeight - h - 6);
+  m.el.style.transform = `translate(${x}px, ${y}px)`;
+  m.el.classList.toggle("danger", m.t > .72);
+}
+
+function fire(text) {
+  const guess = norm(text);
+  if (!guess || !game?.running) return;
+  // A card matches if the term fits, or another card with the same definition does. Lowest first.
+  const fits = m => game.set.cards.some(c => c[1] === m.card[1] && answers(c).includes(guess));
+  const hit = game.active.filter(fits).sort((a, b) => b.t - a.t)[0];
+  const input = $("answer");
+  if (!hit) {
+    input.classList.remove("wrong"); void input.offsetWidth; input.classList.add("wrong");
+    beep([150], "square");
+    input.select();
+    return;
+  }
+  const pts = 10 * game.level + Math.round((1 - hit.t) * 10);
+  game.score += pts; game.hits++;
+  game.level = 1 + Math.floor(game.hits / 6);
+  const pop = document.createElement("div");
+  pop.className = "pop";
+  pop.textContent = `💥 ${hit.card[0]} +${pts}`;
+  const r = hit.el.getBoundingClientRect(), f = $("field").getBoundingClientRect();
+  const half = Math.min(f.width / 2, 150);
+  pop.style.left = Math.min(f.width - half, Math.max(half, r.left - f.left + r.width / 2)) + "px";
+  pop.style.top = (r.top - f.top + r.height / 2) + "px";
+  pop.addEventListener("animationend", () => pop.remove());
+  $("field").append(pop);
+  hit.el.remove();
+  game.active.splice(game.active.indexOf(hit), 1);
+  input.value = "";
+  beep([520, 780, 1040]);
+  hud();
+  if (!game.active.length) spawn();
+}
+
+let missedCard = null;
+function impact(m) {
+  game.running = false;
+  game.lives--;
+  missedCard = m.card;
+  game.missed.set(m.card, (game.missed.get(m.card) || 0) + 1);
+  // Bring it back soon.
+  game.deck.splice(Math.min(2, game.deck.length), 0, m.card);
+  clearMeteors();
+  game.active = [];
+  hud();
+  beep([220, 160, 90], "sawtooth");
+  $("missTerm").textContent = m.card[0];
+  $("missDef").textContent = m.card[1];
+  $("retype").value = ""; $("retype").placeholder = "";
+  show("missed");
+  $("retype").focus();
+}
+
+function afterMiss() {
+  if (game.lives <= 0) return endGame();
+  game.running = true;
+  show(null);
+  $("answer").value = ""; $("answer").focus();
+  spawn();
+}
+
+function endGame() {
+  const { score, hits, set, missed } = game;
+  game.running = false;
+  $("pauseBtn").disabled = true;
+  const record = score > (best[set.id] || 0);
+  if (record) { best[set.id] = score; store.set("mr.best", best); }
+  $("finalLine").textContent = `Score ${score}, ${hits} meteor${hits === 1 ? "" : "s"} destroyed.` + (record ? " New best!" : ` Best: ${best[set.id] || 0}.`);
+  $("missedList").replaceChildren(...[...missed.keys()].map(c => {
+    const li = document.createElement("li"), b = document.createElement("b");
+    b.textContent = c[0];
+    li.append(b, ": " + c[1]);
+    return li;
+  }));
+  show("over");
+  $("againBtn").focus();
+}
+
+function pause() {
+  if (!game?.running) return;
+  game.running = false;
+  show("paused");
+  $("resumeBtn").focus();
+}
+function resume() { game.running = true; show(null); $("answer").focus(); }
+function toMenu() { game = null; clearMeteors(); $("pauseBtn").disabled = true; renderMenu(); show("menu"); }
+
+/* ---------- loop and background ---------- */
+const sky = $("sky"), ctx = sky.getContext("2d");
+let stars = [];
+function sizeSky() {
+  sky.width = innerWidth; sky.height = innerHeight;
+  stars = Array.from({ length: Math.round(innerWidth * innerHeight / 6000) }, () => [Math.random() * innerWidth, Math.random() * innerHeight, Math.random() * 1.4 + .3]);
+  ctx.fillStyle = "#cdd6ff";
+  for (const [x, y, r] of stars) { ctx.globalAlpha = r / 2.2; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); }
+}
+addEventListener("resize", sizeSky);
+
+let last = performance.now();
+function step(dt) {
+  if (!game?.running) return;
+  game.since += dt;
+  for (const m of game.active) { m.t = Math.min(1, m.t + dt / m.dur); place(m); }
+  const landed = game.active.find(m => m.t >= 1);
+  if (landed) return impact(landed);
+  const gap = game.active.length ? game.active[game.active.length - 1].dur / maxOnScreen() : 0;
+  if (game.active.length < maxOnScreen() && game.since >= gap) spawn();
+}
+function loop(now) {
+  step(Math.min(.05, (now - last) / 1000));
+  last = now;
+  requestAnimationFrame(loop);
+}
+
+/* ---------- wiring ---------- */
+$("answerForm").onsubmit = e => { e.preventDefault(); fire($("answer").value); };
+$("retypeForm").onsubmit = e => {
+  e.preventDefault();
+  if (answers(missedCard).includes(norm($("retype").value))) return afterMiss();
+  $("retype").value = ""; $("retype").placeholder = "Not quite. Type: " + missedCard[0];
+};
+$("skipBtn").onclick = afterMiss;
+$("startBtn").onclick = startGame;
+$("againBtn").onclick = startGame;
+$("menuBtn").onclick = toMenu;
+$("quitBtn").onclick = toMenu;
+$("pauseBtn").onclick = pause;
+$("resumeBtn").onclick = resume;
+addEventListener("keydown", e => { if (e.key === "Escape" && game) { if (!$("paused").hidden) resume(); else pause(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+$("soundBtn").textContent = "Sound: " + (soundOn ? "on" : "off");
+$("soundBtn").onclick = () => { soundOn = !soundOn; store.set("mr.sound", soundOn); $("soundBtn").textContent = "Sound: " + (soundOn ? "on" : "off"); $("answer").focus(); };
+$("setSelect").onchange = e => { currentId = e.target.value; store.set("mr.current", currentId); renderMenu(); };
+$("speed").value = store.get("mr.speed", "16");
+$("speed").onchange = e => store.set("mr.speed", e.target.value);
+$("newBtn").onclick = () => openEditor(null);
+$("editBtn").onclick = () => openEditor(currentSet());
+$("cancelBtn").onclick = () => show("menu");
+$("saveBtn").onclick = saveSet;
+$("setText").oninput = updateParseInfo;
+$("file").onchange = e => loadFile(e.target.files[0]);
+$("editor").ondragover = e => e.preventDefault();
+$("editor").ondrop = e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); };
+$("copyBtn").onclick = async () => {
+  try { await navigator.clipboard.writeText($("setText").value); $("copyBtn").textContent = "Copied"; }
+  catch { $("setText").select(); $("copyBtn").textContent = "Press Ctrl/Cmd+C"; }
+};
+$("deleteBtn").onclick = () => {
+  const b = $("deleteBtn");
+  if (b.textContent === "Delete set") { b.textContent = "Click again to delete"; return; }
+  userSets = userSets.filter(s => s.id !== editingId);
+  store.set("mr.sets", userSets);
+  currentId = BUILT_IN[0].id;
+  renderMenu(); show("menu");
+};
+
+sizeSky();
+renderMenu();
+show("menu");
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
