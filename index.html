@@ -35,6 +35,9 @@
   #helpBar { display:flex; gap:10px; justify-content:center; padding:8px 16px 0; border-top:1px solid var(--line); background:rgba(11,16,32,.92); }
   #helpBar button { padding:6px 14px; font-size:14px; }
   .meteor p span { display:block; margin-top:3px; color:var(--accent); font:700 14px/1.35 ui-monospace, Menlo, monospace; white-space:pre-wrap; }
+  #app.nohints .meteor p span { display:none; }
+  label.check { display:flex; gap:8px; align-items:center; color:var(--text); font-size:15px; cursor:pointer; }
+  label.check input { width:18px; height:18px; accent-color:var(--accent); }
   form#answerForm { display:flex; gap:10px; padding:8px 16px 12px; background:rgba(11,16,32,.92); }
   #answer { font-size:19px; }
   #answer.wrong { animation:shake .3s; border-color:var(--bad); }
@@ -65,6 +68,7 @@
     <span>Level <b id="hLevel">1</b></span>
     <span>Shields <b id="hLives">3</b></span>
     <span class="spacer"></span>
+    <button id="hintsBtn" type="button">Hints: on</button>
     <button id="soundBtn" type="button">Sound: on</button>
     <button id="pauseBtn" type="button" disabled>Pause</button>
   </header>
@@ -81,7 +85,7 @@
 <div class="overlay" id="menu">
   <div class="card">
     <h1>☄️ Meteor Recall</h1>
-    <p class="sub">Definitions fall from the sky. Type the matching term before they land, using the first-letter blanks. Capital letters don't matter, and small typos are forgiven.</p>
+    <p class="sub">Definitions fall from the sky. Type the matching term before they land. Capital letters don't matter, and small typos are forgiven.</p>
     <label for="setSelect">Term set</label>
     <select id="setSelect"></select>
     <p class="status" id="setInfo"></p>
@@ -95,6 +99,7 @@
       <option value="16" selected>Normal</option>
       <option value="10">Fast</option>
     </select>
+    <label class="check"><input type="checkbox" id="hintsBox"> Show first-letter hints</label>
     <div class="row"><button type="button" class="primary grow" id="startBtn">Start game</button></div>
   </div>
 </div>
@@ -628,6 +633,15 @@ $("pauseBtn").onclick = pause;
 $("resumeBtn").onclick = resume;
 addEventListener("keydown", e => { if (e.key === "Escape" && game) { if (!$("paused").hidden) resume(); else pause(); } });
 document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+function setHints(on) {
+  store.set("mr.hints", on);
+  $("app").classList.toggle("nohints", !on);
+  $("hintsBox").checked = on;
+  $("hintsBtn").textContent = "Hints: " + (on ? "on" : "off");
+}
+setHints(store.get("mr.hints", true));
+$("hintsBox").onchange = e => setHints(e.target.checked);
+$("hintsBtn").onclick = () => { setHints($("app").classList.contains("nohints")); $("answer").focus(); };
 $("soundBtn").textContent = "Sound: " + (soundOn ? "on" : "off");
 $("soundBtn").onclick = () => { soundOn = !soundOn; store.set("mr.sound", soundOn); $("soundBtn").textContent = "Sound: " + (soundOn ? "on" : "off"); $("answer").focus(); };
 $("setSelect").onchange = e => { currentId = e.target.value; store.set("mr.current", currentId); renderMenu(); };
