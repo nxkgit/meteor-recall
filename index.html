@@ -32,7 +32,11 @@
   .meteor.danger p { border-color:var(--bad); box-shadow:0 0 18px rgba(255,107,122,.45); }
   .pop { position:absolute; transform:translate(-50%,-50%); color:var(--good); font-weight:800; font-size:20px; white-space:nowrap; animation:pop .9s ease-out forwards; pointer-events:none; }
   @keyframes pop { to { transform:translate(-50%,-160%); opacity:0; } }
-  form#answerForm { display:flex; gap:10px; padding:12px 16px; border-top:1px solid var(--line); background:rgba(11,16,32,.92); }
+  #helpBar { display:flex; gap:10px; justify-content:center; padding:8px 16px 0; border-top:1px solid var(--line); background:rgba(11,16,32,.92); }
+  #helpBar button { padding:6px 14px; font-size:14px; }
+  .meteor.hinted p { border-color:var(--accent); }
+  .meteor p span { display:block; margin-top:6px; color:var(--accent); font:700 16px/1.5 ui-monospace, Menlo, monospace; white-space:pre-wrap; }
+  form#answerForm { display:flex; gap:10px; padding:8px 16px 12px; background:rgba(11,16,32,.92); }
   #answer { font-size:19px; }
   #answer.wrong { animation:shake .3s; border-color:var(--bad); }
   @keyframes shake { 25% { transform:translateX(-7px); } 75% { transform:translateX(7px); } }
@@ -66,6 +70,10 @@
     <button id="pauseBtn" type="button" disabled>Pause</button>
   </header>
   <div id="field"><div id="ground"></div></div>
+  <div id="helpBar">
+    <button type="button" id="hintBtn">💡 Hint</button>
+    <button type="button" id="revealBtn">👁 Show answer</button>
+  </div>
   <form id="answerForm" autocomplete="off">
     <input id="answer" type="text" placeholder="Type the term and press Enter" aria-label="Your answer" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
     <button class="primary" type="submit">Fire</button>
@@ -116,7 +124,7 @@
 
 <div class="overlay" id="missed" hidden>
   <div class="card">
-    <h2>Impact! You lost a shield.</h2>
+    <h2 id="missTitle"></h2>
     <div class="reveal"><strong id="missTerm"></strong><span id="missDef"></span></div>
     <form id="retypeForm" autocomplete="off">
       <label for="retype">Type the term to lock it in</label>
@@ -443,7 +451,8 @@ function fire(text) {
     input.select();
     return;
   }
-  const pts = 10 * game.level + Math.round((1 - hit.t) * 10);
+  const full = 10 * game.level + Math.round((1 - hit.t) * 10);
+  const pts = hit.hints ? Math.ceil(full / 2) : full;
   game.score += pts; game.hits++;
   game.level = 1 + Math.floor(game.hits / 6);
   const pop = document.createElement("div");
@@ -463,23 +472,56 @@ function fire(text) {
   if (!game.active.length) spawn();
 }
 
+// Help applies to the meteor closest to the ground.
+const lowest = () => game?.running ? [...game.active].sort((a, b) => b.t - a.t)[0] : null;
+
+// First letter of each word, plus one more letter per extra click. Never the whole word.
+const mask = (term, n) => term.split(" ").map(w =>
+  [...w].map((ch, i) => !/[\p{L}\p{N}]/u.test(ch) || i < Math.min(n, w.length - 1) ? ch : "_").join("\u00a0")
+).join("   ");
+
+function hint() {
+  const m = lowest();
+  if (!m) return;
+  m.hints = (m.hints || 0) + 1;
+  const line = m.el.querySelector("span") || m.el.querySelector("p").appendChild(document.createElement("span"));
+  line.textContent = mask(m.card[0], m.hints);
+  m.el.classList.add("hinted");
+  place(m);
+  $("answer").focus();
+}
+
 let missedCard = null;
-function impact(m) {
+function showAnswerCard(card, title) {
   game.running = false;
-  game.lives--;
-  missedCard = m.card;
-  game.missed.set(m.card, (game.missed.get(m.card) || 0) + 1);
+  missedCard = card;
+  game.missed.set(card, (game.missed.get(card) || 0) + 1);
   // Bring it back soon.
-  game.deck.splice(Math.min(2, game.deck.length), 0, m.card);
+  game.deck.splice(Math.min(2, game.deck.length), 0, card);
+  $("missTitle").textContent = title;
+  $("missTerm").textContent = card[0];
+  $("missDef").textContent = card[1];
+  $("retype").value = ""; $("retype").placeholder = "";
+  show("missed");
+  $("retype").focus();
+}
+
+// Costs no shield and earns no points.
+function reveal() {
+  const m = lowest();
+  if (!m) return;
+  m.el.remove();
+  game.active.splice(game.active.indexOf(m), 1);
+  showAnswerCard(m.card, "Here's the answer");
+}
+
+function impact(m) {
+  game.lives--;
   clearMeteors();
   game.active = [];
   hud();
   beep([220, 160, 90], "sawtooth");
-  $("missTerm").textContent = m.card[0];
-  $("missDef").textContent = m.card[1];
-  $("retype").value = ""; $("retype").placeholder = "";
-  show("missed");
-  $("retype").focus();
+  showAnswerCard(m.card, "Impact! You lost a shield.");
 }
 
 function afterMiss() {
@@ -487,7 +529,7 @@ function afterMiss() {
   game.running = true;
   show(null);
   $("answer").value = ""; $("answer").focus();
-  spawn();
+  if (!game.active.length) spawn();
 }
 
 function endGame() {
@@ -551,6 +593,10 @@ $("retypeForm").onsubmit = e => {
   $("retype").value = ""; $("retype").placeholder = "Not quite. Type: " + missedCard[0];
 };
 $("skipBtn").onclick = afterMiss;
+$("hintBtn").onclick = hint;
+$("revealBtn").onclick = reveal;
+// Keep the cursor (and a phone's keyboard) in the answer box.
+$("helpBar").onpointerdown = e => e.preventDefault();
 $("startBtn").onclick = startGame;
 $("againBtn").onclick = startGame;
 $("menuBtn").onclick = toMenu;

@@ -4,6 +4,8 @@ A typing study game: definitions fall as meteors, and you type the matching term
 
 **Play:** https://nxkgit.github.io/meteor-recall/
 
+Stuck? **Hint** reveals letters (half points). **Show answer** reveals the term (no points, no shield lost).
+
 Includes a CSIS-220 vocab set drawn from Review Sets 1-4. You can also add your own sets with **+ New set**; those are saved only in your browser.
 
 To build a set into the game for everyone, add it to `BUILT_IN` in `index.html`.
