@@ -431,7 +431,9 @@ function hud() {
   $("hLives").textContent = game.lives;
 }
 
-const fallTime = card => Math.max(5, (game.base + Math.min(card[1].length, 200) / 18) * Math.pow(.92, game.level - 1) / (game.base === 16 ? 1.2 : 1));
+// How much longer each speed takes to fall. Keys are the values in the Speed menu.
+const STRETCH = { 24: 1.5, 16: 2 / 1.2, 10: 1 };
+const fallTime = card => Math.max(5, (game.base + Math.min(card[1].length, 200) / 18) * Math.pow(.92, game.level - 1) * STRETCH[game.base]);
 
 function nextCard() {
   const onScreen = new Set(game.active.map(m => m.card));
