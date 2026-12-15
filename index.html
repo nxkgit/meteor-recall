@@ -380,7 +380,7 @@ function shuffle(a) {
 function startGame() {
   clearMeteors();
   const set = currentSet();
-  game = { set, deck: [], active: [], score: 0, hits: 0, level: 1, lives: 3, since: 0, running: true, missed: new Map(), base: +$("speed").value };
+  game = { set, deck: [], active: [], score: 0, hits: 0, level: 1, lives: 3, running: true, missed: new Map(), base: +$("speed").value };
   hud(); show(null);
   $("pauseBtn").disabled = false;
   $("answer").value = ""; $("answer").focus();
@@ -397,8 +397,7 @@ function hud() {
   $("hLives").textContent = game.lives;
 }
 
-const fallTime = card => Math.max(5, (game.base + Math.min(card[1].length, 200) / 18) * Math.pow(.92, game.level - 1));
-const maxOnScreen = () => Math.min(game.set.cards.length, 4, 1 + Math.floor(game.level / 2));
+const fallTime = card => Math.max(5, (game.base + Math.min(card[1].length, 200) / 18) * Math.pow(.92, game.level - 1) / (game.base === 16 ? 1.2 : 1));
 
 function nextCard() {
   const onScreen = new Set(game.active.map(m => m.card));
@@ -426,7 +425,6 @@ function spawn() {
   }
   const m = { card, el, x, t: 0, dur: fallTime(card) };
   game.active.push(m);
-  game.since = 0;
   place(m);
 }
 
@@ -572,12 +570,12 @@ addEventListener("resize", sizeSky);
 let last = performance.now();
 function step(dt) {
   if (!game?.running) return;
-  game.since += dt;
   for (const m of game.active) { m.t = Math.min(1, m.t + dt / m.dur); place(m); }
   const landed = game.active.find(m => m.t >= 1);
   if (landed) return impact(landed);
-  const gap = game.active.length ? game.active[game.active.length - 1].dur / maxOnScreen() : 0;
-  if (game.active.length < maxOnScreen() && game.since >= gap) spawn();
+  // The next definition starts when the newest one is halfway down.
+  const newest = game.active[game.active.length - 1];
+  if (!newest || newest.t >= .5) spawn();
 }
 function loop(now) {
   step(Math.min(.05, (now - last) / 1000));
