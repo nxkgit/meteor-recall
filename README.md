@@ -1,6 +1,6 @@
 # Meteor Recall
 
-A typing study game: definitions fall as meteors, and you type the matching term before they land. Capital letters don't matter.
+A typing study game: definitions fall as meteors, and you type the matching term before they land. Capital letters don't matter, and small typos are forgiven (short words and acronyms must be exact).
 
 **Play:** https://nxkgit.github.io/meteor-recall/
 

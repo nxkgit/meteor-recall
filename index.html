@@ -30,7 +30,7 @@
   .meteor svg { width:34px; height:48px; flex:none; }
   .meteor p { width:100%; background:rgba(21,28,53,.96); border:1px solid #4a5590; border-radius:12px; padding:6px 10px; text-align:center; font-size:14px; line-height:1.35; overflow-wrap:anywhere; }
   .meteor.danger p { border-color:var(--bad); box-shadow:0 0 18px rgba(255,107,122,.45); }
-  .pop { position:absolute; transform:translate(-50%,-50%); color:var(--good); font-weight:800; font-size:20px; white-space:nowrap; animation:pop .9s ease-out forwards; pointer-events:none; }
+  .pop { position:absolute; transform:translate(-50%,-50%); color:var(--good); font-weight:800; font-size:18px; width:max-content; max-width:280px; text-align:center; animation:pop .9s ease-out forwards; pointer-events:none; }
   @keyframes pop { to { transform:translate(-50%,-160%); opacity:0; } }
   #helpBar { display:flex; gap:10px; justify-content:center; padding:8px 16px 0; border-top:1px solid var(--line); background:rgba(11,16,32,.92); }
   #helpBar button { padding:6px 14px; font-size:14px; }
@@ -81,7 +81,7 @@
 <div class="overlay" id="menu">
   <div class="card">
     <h1>☄️ Meteor Recall</h1>
-    <p class="sub">Definitions fall from the sky. Type the matching term before they land, using the first-letter blanks. Capital letters don't matter.</p>
+    <p class="sub">Definitions fall from the sky. Type the matching term before they land, using the first-letter blanks. Capital letters don't matter, and small typos are forgiven.</p>
     <label for="setSelect">Term set</label>
     <select id="setSelect"></select>
     <p class="status" id="setInfo"></p>
@@ -272,6 +272,37 @@ const norm = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
 
 const answers = c => [c[0], ...(c[2] || [])].map(norm);
 
+/* ---------- typos ---------- */
+// Edits needed to turn a into b: add, drop, change or swap neighbouring letters.
+function distance(a, b) {
+  let prev2, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] !== b[j - 1]));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j], prev2[j - 2] + 1);
+    }
+    prev2 = prev; prev = row;
+  }
+  return prev[b.length];
+}
+// Short words and acronyms must be exact. Longer terms allow one or two typos.
+const slack = term => term.length <= 3 ? 0 : term.length <= 7 ? 1 : 2;
+const digits = s => s.replace(/\D/g, "");
+
+// How many typos the guess has for this card, or Infinity if it doesn't count.
+// A guess that is as close to a different term in the set is never accepted.
+function typos(guess, card, cards) {
+  const mine = cards.filter(c => c[1] === card[1]).flatMap(answers);
+  if (mine.includes(guess)) return 0;
+  const best = Math.min(Infinity, ...mine.map(t => {
+    const d = digits(t) === digits(guess) ? distance(guess, t) : Infinity;
+    return d <= slack(t) ? d : Infinity;
+  }));
+  const rival = cards.flatMap(answers).some(t => !mine.includes(t) && distance(guess, t) <= best);
+  return best < Infinity && !rival ? best : Infinity;
+}
+
 /* ---------- term sets ---------- */
 function parseCards(text) {
   const lines = text.replace(/^﻿/, "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -446,10 +477,12 @@ function place(m) {
 function fire(text) {
   const guess = norm(text);
   if (!guess || !game?.running) return;
-  // A card matches if the term fits, or another card with the same definition does. Lowest first.
-  const fits = m => game.set.cards.some(c => c[1] === m.card[1] && answers(c).includes(guess));
+  // A card matches if the term fits, or another card with the same definition does.
+  // Fewest typos first, then the card whose own term was typed, then the lowest.
   const own = m => answers(m.card).includes(guess);
-  const hit = game.active.filter(fits).sort((a, b) => own(b) - own(a) || b.t - a.t)[0];
+  const scored = game.active.map(m => ({ m, n: typos(guess, m.card, game.set.cards) })).filter(x => x.n < Infinity);
+  scored.sort((a, b) => a.n - b.n || own(b.m) - own(a.m) || b.m.t - a.m.t);
+  const hit = scored[0]?.m;
   const input = $("answer");
   if (!hit) {
     input.classList.remove("wrong"); void input.offsetWidth; input.classList.add("wrong");
@@ -462,7 +495,7 @@ function fire(text) {
   game.level = 1 + Math.floor(game.hits / 6);
   const pop = document.createElement("div");
   pop.className = "pop";
-  pop.textContent = `💥 ${hit.card[0]} +${pts}`;
+  pop.textContent = `💥 ${hit.card[0]} +${pts}` + (scored[0].n ? " (check spelling)" : "");
   const r = hit.el.getBoundingClientRect(), f = $("field").getBoundingClientRect();
   const half = Math.min(f.width / 2, 150);
   pop.style.left = Math.min(f.width - half, Math.max(half, r.left - f.left + r.width / 2)) + "px";
@@ -578,7 +611,7 @@ function loop(now) {
 $("answerForm").onsubmit = e => { e.preventDefault(); fire($("answer").value); };
 $("retypeForm").onsubmit = e => {
   e.preventDefault();
-  if (answers(missedCard).includes(norm($("retype").value))) return afterMiss();
+  if (typos(norm($("retype").value), missedCard, game.set.cards) < Infinity) return afterMiss();
   $("retype").value = ""; $("retype").placeholder = "Not quite. Type: " + missedCard[0];
 };
 $("skipBtn").onclick = afterMiss;
