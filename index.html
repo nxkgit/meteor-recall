@@ -38,6 +38,19 @@
   #app.nohints .meteor p span { display:none; }
   label.check { display:flex; gap:8px; align-items:center; color:var(--text); font-size:15px; cursor:pointer; }
   label.check input { width:18px; height:18px; accent-color:var(--accent); }
+  #main { flex:1; min-height:0; display:flex; position:relative; }
+  #panel { width:270px; flex:none; display:flex; flex-direction:column; border-left:1px solid var(--line); background:rgba(17,23,45,.97); z-index:1; }
+  #main.closed #panel { display:none; }
+  #panel h2 { font-size:16px; padding:10px 14px 0; margin:0; }
+  #tally { font-size:13px; color:var(--dim); padding:0 14px 8px; border-bottom:1px solid var(--line); }
+  #checklist { list-style:none; overflow:auto; flex:1; padding:0 14px; }
+  #checklist li { display:flex; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+  #checklist i { font-style:normal; font-weight:800; width:18px; flex:none; text-align:center; }
+  #checklist small { display:block; color:var(--dim); line-height:1.35; }
+  #checklist .right i { color:var(--good); }
+  #checklist .missed i { color:var(--bad); }
+  #checklist .shown i { color:var(--accent); }
+  @media (max-width: 799px) { #panel { position:absolute; top:0; right:0; bottom:0; width:min(270px, 85vw); } }
   form#answerForm { display:flex; gap:10px; padding:8px 16px 12px; background:rgba(11,16,32,.92); }
   #answer { font-size:19px; }
   #answer.wrong { animation:shake .3s; border-color:var(--bad); }
@@ -68,11 +81,19 @@
     <span>Level <b id="hLevel">1</b></span>
     <span>Shields <b id="hLives">3</b></span>
     <span class="spacer"></span>
+    <button id="listBtn" type="button" aria-controls="panel">Checklist</button>
     <button id="hintsBtn" type="button">Hints: on</button>
     <button id="soundBtn" type="button">Sound: on</button>
     <button id="pauseBtn" type="button" disabled>Pause</button>
   </header>
-  <div id="field"><div id="ground"></div></div>
+  <div id="main">
+    <div id="field"><div id="ground"></div></div>
+    <aside id="panel" aria-label="Checklist of terms seen">
+      <h2>Checklist</h2>
+      <p id="tally"></p>
+      <ul id="checklist"></ul>
+    </aside>
+  </div>
   <div id="helpBar">
     <button type="button" id="revealBtn">👁 Show answer</button>
   </div>
@@ -403,6 +424,45 @@ function beep(freqs, type = "triangle") {
   } catch {}
 }
 
+/* ---------- checklist ---------- */
+const MARKS = { right: ["✓", "Got it"], missed: ["✗", "Missed"], shown: ["👁", "Answer shown"] };
+
+// A card is listed once, with its latest result, newest first.
+function record(card, result) {
+  const before = game.log.get(card);
+  const slips = (before?.slips || 0) + (result === "right" ? 0 : 1);
+  game.log.delete(card);
+  game.log.set(card, { result, slips });
+  renderList();
+}
+
+function renderList() {
+  const log = game ? [...game.log].reverse() : [];
+  const count = r => log.filter(([, e]) => e.result === r).length;
+  $("tally").textContent = log.length
+    ? `${count("right")} right · ${count("missed")} missed · ${count("shown")} shown`
+    : "Terms show up here as you play.";
+  $("checklist").replaceChildren(...log.map(([card, e]) => {
+    const li = document.createElement("li"), mark = document.createElement("i"), text = document.createElement("div");
+    const term = document.createElement("b"), def = document.createElement("small");
+    li.className = e.result;
+    mark.textContent = MARKS[e.result][0];
+    mark.title = MARKS[e.result][1];
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", MARKS[e.result][1]);
+    term.textContent = card[0];
+    def.textContent = card[1] + (e.result === "right" && e.slips ? ` (missed ${e.slips}× before)` : "");
+    text.append(term, def);
+    li.append(mark, text);
+    return li;
+  }));
+}
+
+function setList(open) {
+  $("main").classList.toggle("closed", !open);
+  $("listBtn").setAttribute("aria-expanded", open);
+}
+
 /* ---------- game ---------- */
 // Blanks showing the first letter of each word. Non-breaking spaces keep each word on one line.
 const mask = term => term.split(" ").map(w =>
@@ -419,8 +479,8 @@ function shuffle(a) {
 function startGame() {
   clearMeteors();
   const set = currentSet();
-  game = { set, deck: [], active: [], score: 0, hits: 0, level: 1, lives: 3, running: true, missed: new Map(), base: +$("speed").value };
-  hud(); show(null);
+  game = { set, deck: [], active: [], score: 0, hits: 0, level: 1, lives: 3, running: true, missed: new Map(), log: new Map(), base: +$("speed").value };
+  hud(); renderList(); show(null);
   $("pauseBtn").disabled = false;
   $("answer").value = ""; $("answer").focus();
   spawn();
@@ -511,6 +571,7 @@ function fire(text) {
   $("field").append(pop);
   hit.el.remove();
   game.active.splice(game.active.indexOf(hit), 1);
+  record(hit.card, "right");
   input.value = "";
   beep([520, 780, 1040]);
   hud();
@@ -541,6 +602,7 @@ function reveal() {
   if (!m) return;
   m.el.remove();
   game.active.splice(game.active.indexOf(m), 1);
+  record(m.card, "shown");
   showAnswerCard(m.card, "Here's the answer");
 }
 
@@ -550,6 +612,7 @@ function impact(m) {
   game.active = [];
   hud();
   beep([220, 160, 90], "sawtooth");
+  record(m.card, "missed");
   showAnswerCard(m.card, "Impact! You lost a shield.");
 }
 
@@ -585,7 +648,7 @@ function pause() {
   $("resumeBtn").focus();
 }
 function resume() { game.running = true; show(null); $("answer").focus(); }
-function toMenu() { game = null; clearMeteors(); $("pauseBtn").disabled = true; renderMenu(); show("menu"); }
+function toMenu() { game = null; clearMeteors(); renderList(); $("pauseBtn").disabled = true; renderMenu(); show("menu"); }
 
 /* ---------- loop and background ---------- */
 const sky = $("sky"), ctx = sky.getContext("2d");
@@ -633,6 +696,13 @@ $("pauseBtn").onclick = pause;
 $("resumeBtn").onclick = resume;
 addEventListener("keydown", e => { if (e.key === "Escape" && game) { if (!$("paused").hidden) resume(); else pause(); } });
 document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+// Open by default only where there is room beside the meteors.
+setList(store.get("mr.list", innerWidth >= 800));
+$("listBtn").onclick = () => {
+  const open = $("main").classList.contains("closed");
+  setList(open); store.set("mr.list", open); $("answer").focus();
+};
+renderList();
 function setHints(on) {
   store.set("mr.hints", on);
   $("app").classList.toggle("nohints", !on);
