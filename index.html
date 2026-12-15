@@ -24,18 +24,17 @@
   header b { color:var(--accent); }
   header .spacer { flex:1; }
   header button { padding:5px 12px; font-size:14px; }
-  #field { flex:1; position:relative; overflow:hidden; }
+  #field { flex:1; position:relative; overflow:hidden; isolation:isolate; }
   #ground { position:absolute; left:0; right:0; bottom:0; height:6px; background:linear-gradient(90deg,#ff6b7a,#ffb454,#ff6b7a); opacity:.75; }
   .meteor { position:absolute; top:0; left:0; width:min(300px, 68vw); display:flex; flex-direction:column; align-items:center; will-change:transform; }
-  .meteor svg { width:46px; height:66px; flex:none; }
-  .meteor p { width:100%; background:rgba(21,28,53,.96); border:1px solid #4a5590; border-radius:12px; padding:8px 12px; text-align:center; font-size:15px; overflow-wrap:anywhere; }
+  .meteor svg { width:34px; height:48px; flex:none; }
+  .meteor p { width:100%; background:rgba(21,28,53,.96); border:1px solid #4a5590; border-radius:12px; padding:6px 10px; text-align:center; font-size:14px; line-height:1.35; overflow-wrap:anywhere; }
   .meteor.danger p { border-color:var(--bad); box-shadow:0 0 18px rgba(255,107,122,.45); }
   .pop { position:absolute; transform:translate(-50%,-50%); color:var(--good); font-weight:800; font-size:20px; white-space:nowrap; animation:pop .9s ease-out forwards; pointer-events:none; }
   @keyframes pop { to { transform:translate(-50%,-160%); opacity:0; } }
   #helpBar { display:flex; gap:10px; justify-content:center; padding:8px 16px 0; border-top:1px solid var(--line); background:rgba(11,16,32,.92); }
   #helpBar button { padding:6px 14px; font-size:14px; }
-  .meteor.hinted p { border-color:var(--accent); }
-  .meteor p span { display:block; margin-top:6px; color:var(--accent); font:700 16px/1.5 ui-monospace, Menlo, monospace; white-space:pre-wrap; }
+  .meteor p span { display:block; margin-top:3px; color:var(--accent); font:700 14px/1.35 ui-monospace, Menlo, monospace; white-space:pre-wrap; }
   form#answerForm { display:flex; gap:10px; padding:8px 16px 12px; background:rgba(11,16,32,.92); }
   #answer { font-size:19px; }
   #answer.wrong { animation:shake .3s; border-color:var(--bad); }
@@ -71,7 +70,6 @@
   </header>
   <div id="field"><div id="ground"></div></div>
   <div id="helpBar">
-    <button type="button" id="hintBtn">💡 Hint</button>
     <button type="button" id="revealBtn">👁 Show answer</button>
   </div>
   <form id="answerForm" autocomplete="off">
@@ -83,7 +81,7 @@
 <div class="overlay" id="menu">
   <div class="card">
     <h1>☄️ Meteor Recall</h1>
-    <p class="sub">Definitions fall from the sky. Type the matching term before they land. Capital letters don't matter.</p>
+    <p class="sub">Definitions fall from the sky. Type the matching term before they land, using the first-letter blanks. Capital letters don't matter.</p>
     <label for="setSelect">Term set</label>
     <select id="setSelect"></select>
     <p class="status" id="setInfo"></p>
@@ -370,6 +368,11 @@ function beep(freqs, type = "triangle") {
 }
 
 /* ---------- game ---------- */
+// Blanks showing the first letter of each word. Non-breaking spaces keep each word on one line.
+const mask = term => term.split(" ").map(w =>
+  [...w].map((ch, i) => !/[\p{L}\p{N}]/u.test(ch) || (i === 0 && w.length > 1) ? ch : "_").join("\u00a0")
+).join("   ");
+
 const ROCK = '<svg viewBox="0 0 46 66" aria-hidden="true"><path d="M10 40C8 24 17 12 23 0c2 14 8 14 9 22 3-3 3-7 3-10 6 9 8 18 5 29z" fill="#ff7a3d" opacity=".75"/><path d="M15 38c0-10 5-14 8-22 2 10 9 14 9 23z" fill="#ffd166"/><path d="M8 43l8-9h14l9 9-2 14-10 8H16L7 55z" fill="#8d7f8f"/><circle cx="18" cy="47" r="4" fill="#655869"/><circle cx="30" cy="55" r="3" fill="#655869"/></svg>';
 
 function shuffle(a) {
@@ -414,6 +417,9 @@ function spawn() {
   el.innerHTML = ROCK;
   const p = document.createElement("p");
   p.textContent = card[1];
+  const blanks = document.createElement("span");
+  blanks.textContent = mask(card[0]);
+  p.append(blanks);
   el.append(p);
   $("field").append(el);
   // Try a few positions and keep the one farthest from the other meteors.
@@ -433,6 +439,7 @@ function place(m) {
   const x = 8 + m.x * Math.max(0, field.clientWidth - m.el.offsetWidth - 16);
   const y = m.t * Math.max(0, field.clientHeight - h - 6);
   m.el.style.transform = `translate(${x}px, ${y}px)`;
+  m.el.style.zIndex = Math.round(m.t * 1000);
   m.el.classList.toggle("danger", m.t > .72);
 }
 
@@ -441,7 +448,8 @@ function fire(text) {
   if (!guess || !game?.running) return;
   // A card matches if the term fits, or another card with the same definition does. Lowest first.
   const fits = m => game.set.cards.some(c => c[1] === m.card[1] && answers(c).includes(guess));
-  const hit = game.active.filter(fits).sort((a, b) => b.t - a.t)[0];
+  const own = m => answers(m.card).includes(guess);
+  const hit = game.active.filter(fits).sort((a, b) => own(b) - own(a) || b.t - a.t)[0];
   const input = $("answer");
   if (!hit) {
     input.classList.remove("wrong"); void input.offsetWidth; input.classList.add("wrong");
@@ -449,8 +457,7 @@ function fire(text) {
     input.select();
     return;
   }
-  const full = 10 * game.level + Math.round((1 - hit.t) * 10);
-  const pts = hit.hints ? Math.ceil(full / 2) : full;
+  const pts = 10 * game.level + Math.round((1 - hit.t) * 10);
   game.score += pts; game.hits++;
   game.level = 1 + Math.floor(game.hits / 6);
   const pop = document.createElement("div");
@@ -470,24 +477,8 @@ function fire(text) {
   if (!game.active.length) spawn();
 }
 
-// Help applies to the meteor closest to the ground.
+// Show answer applies to the meteor closest to the ground.
 const lowest = () => game?.running ? [...game.active].sort((a, b) => b.t - a.t)[0] : null;
-
-// First letter of each word, plus one more letter per extra click. Never the whole word.
-const mask = (term, n) => term.split(" ").map(w =>
-  [...w].map((ch, i) => !/[\p{L}\p{N}]/u.test(ch) || i < Math.min(n, w.length - 1) ? ch : "_").join("\u00a0")
-).join("   ");
-
-function hint() {
-  const m = lowest();
-  if (!m) return;
-  m.hints = (m.hints || 0) + 1;
-  const line = m.el.querySelector("span") || m.el.querySelector("p").appendChild(document.createElement("span"));
-  line.textContent = mask(m.card[0], m.hints);
-  m.el.classList.add("hinted");
-  place(m);
-  $("answer").focus();
-}
 
 let missedCard = null;
 function showAnswerCard(card, title) {
@@ -591,7 +582,6 @@ $("retypeForm").onsubmit = e => {
   $("retype").value = ""; $("retype").placeholder = "Not quite. Type: " + missedCard[0];
 };
 $("skipBtn").onclick = afterMiss;
-$("hintBtn").onclick = hint;
 $("revealBtn").onclick = reveal;
 // Keep the cursor (and a phone's keyboard) in the answer box.
 $("helpBar").onpointerdown = e => e.preventDefault();
